@@ -15,6 +15,7 @@ Aplicativo desktop de orçamento pessoal, feito em Java 17 e Swing. O OrçaBem r
 - Permite criar, alternar e excluir perfis locais independentes pelos botões **Criar perfil** e **Gerenciar perfis** abaixo do seletor. A janela de gerenciamento abre ampliada; a exclusão pede confirmação e remove os dados do perfil inativo. O perfil ativo e o perfil Pessoal (que conserva os dados legados) são protegidos.
 - Compara os gastos com o período equivalente do mês anterior e exibe observações na área de Insights.
 - Importa e exporta lançamentos em CSV.
+- Gera, em **Dados e privacidade**, um relatório financeiro geral em PDF com resumo do perfil ativo, receitas disponíveis, despesas por categoria, fluxo dos últimos 12 meses, limites e meta de economia do mês selecionado, além dos saldos/metas de investimentos. O arquivo é criado localmente; o usuário escolhe onde salvar e pode abrir o PDF ao terminar. A exportação não envia dados para a internet.
 - Salva automaticamente os dados do perfil ativo somente neste computador.
 - Organiza o conteúdo em Visão geral, Movimentações, Orçamentos, Investimentos, Categorias, Insights e Dados e privacidade.
 - Usa ícones vetoriais desenhados em Java2D para essas áreas, sem depender de glifos especiais instalados no Windows.
@@ -35,7 +36,7 @@ O aplicativo usa somente bibliotecas incluídas no JDK, sem Maven ou dependênci
 
 No Windows, dê dois cliques em `OrcaBem.exe` na raiz do repositório. O executável contém o aplicativo e não depende de um arquivo `.bat` para iniciar.
 
-Para preservar os dados criados por cópias anteriores do executável público, o `OrcaBem.exe` continua usando `%USERPROFILE%\.orcabem-teste`. Ao executar o código-fonte sem parâmetros, o padrão segue sendo `%USERPROFILE%\.bolso-claro`; são locais independentes e o app não migra dados entre eles.
+Para preservar os dados criados por cópias anteriores do executável público, o `OrcaBem.exe` usa `%USERPROFILE%\.bolso-claro`, o mesmo local padrão do código-fonte. O aplicativo não migra dados entre pastas.
 
 ## Atualizações
 
@@ -84,6 +85,7 @@ A importação acrescenta os lançamentos aos dados existentes. A exportação i
 ```text
 src/main/java/br/com/bolsoclaro/
   OrcaBemApp.java     interface Swing do OrçaBem e fluxo principal
+  FinancialReportPdf.java gera e pagina o relatório PDF local usando apenas o JDK
   UpdateService.java  consulta Releases públicas e baixa o executável com conferência de integridade
   UpdateInstaller.java substitui e reinicia o executável após o processo atual encerrar
   AppIcon.java        ícone vetorial do aplicativo, renderizado em vários tamanhos

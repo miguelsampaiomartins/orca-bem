@@ -27,6 +27,7 @@ import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Desktop;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
@@ -73,7 +74,7 @@ public final class OrcaBemApp extends JFrame {
     static { applyPalette(paletteFor(selectedTheme)); }
     private static final Locale PT = Locale.forLanguageTag("pt-BR");
     // Incrementar antes de gerar o executável de cada versão publicada.
-    private static final String APP_VERSION = "1.0.11";
+    private static final String APP_VERSION = "1.0.12";
     private static final DateTimeFormatter DATE_BR = DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private final Path dataDir = Path.of(System.getProperty("orcabem.data.dir", Path.of(System.getProperty("user.home"), ".bolso-claro").toString()));
     private Path activeDataDir;
@@ -1266,9 +1267,10 @@ public final class OrcaBemApp extends JFrame {
         JTextArea location = new JTextArea(activeDataDir.toString()); location.setRows(2); location.setColumns(72); location.setEditable(false); location.setLineWrap(true); location.setWrapStyleWord(true); location.setBackground(CARD_ALT); location.setForeground(INK); location.setBorder(BorderFactory.createEmptyBorder(9, 11, 9, 11)); location.setPreferredSize(new Dimension(700, 52)); location.setMaximumSize(new Dimension(Integer.MAX_VALUE, 52)); location.setAlignmentX(Component.LEFT_ALIGNMENT);
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 9, 0)); actions.setOpaque(false); actions.setAlignmentX(Component.LEFT_ALIGNMENT);
         JButton export = primaryButton("Exportar lançamentos CSV"); export.addActionListener(e -> exportCsv());
+        JButton report = secondaryButton("Relatório geral PDF"); report.addActionListener(e -> exportFinancialReportPdf());
         JButton importButton = secondaryButton("Importar CSV"); importButton.addActionListener(e -> importCsv());
         JButton open = secondaryButton("Abrir pasta local"); open.addActionListener(e -> openDataFolder());
-        actions.add(export); actions.add(importButton); actions.add(open);
+        actions.add(export); actions.add(report); actions.add(importButton); actions.add(open);
         privacyCard.add(badge); privacyCard.add(Box.createVerticalStrut(13)); privacyCard.add(heading); privacyCard.add(Box.createVerticalStrut(7)); privacyCard.add(explanation); privacyCard.add(Box.createVerticalStrut(17)); privacyCard.add(location); privacyCard.add(Box.createVerticalStrut(17)); privacyCard.add(actions);
         content.add(privacyCard);
 
@@ -1339,6 +1341,136 @@ public final class OrcaBemApp extends JFrame {
             if (java.awt.Desktop.isDesktopSupported()) java.awt.Desktop.getDesktop().open(activeDataDir.toFile());
             else JOptionPane.showMessageDialog(this, "A pasta local deste perfil fica em:\n" + activeDataDir);
         } catch (Exception ex) { JOptionPane.showMessageDialog(this, "Não foi possível abrir a pasta local:\n" + ex.getMessage(), "Pasta de dados", JOptionPane.WARNING_MESSAGE); }
+    }
+
+    private void exportFinancialReportPdf() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Salvar relatório financeiro geral");
+        chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("Relatório PDF (*.pdf)", "pdf"));
+        String profileFile = activeProfile.name().replaceAll("[^\\p{L}\\p{N}-]+", "-").replaceAll("^-|-$", "");
+        chooser.setSelectedFile(Path.of("OrcaBem-relatorio-" + (profileFile.isBlank() ? "perfil" : profileFile)
+                + "-" + LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE) + ".pdf").toFile());
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+
+        Path destination = chooser.getSelectedFile().toPath();
+        if (!destination.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".pdf"))
+            destination = destination.resolveSibling(destination.getFileName() + ".pdf");
+        try {
+            FinancialReportPdf.write(destination, activeProfile.name(), "Gerado em " + LocalDate.now().format(DATE_BR)
+                    + " | Mês de referência: " + monthName(selectedMonth), buildFinancialReportSections());
+            int open = JOptionPane.showConfirmDialog(this,
+                    "Relatório criado em:\n" + destination + "\n\nDeseja abrir o PDF agora?",
+                    "Relatório pronto", JOptionPane.YES_NO_OPTION, JOptionPane.INFORMATION_MESSAGE);
+            if (open == JOptionPane.YES_OPTION) {
+                try {
+                    if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) Desktop.getDesktop().open(destination.toFile());
+                    else throw new IOException("Este sistema não permite abrir arquivos automaticamente.");
+                } catch (Exception ex) {
+                    JOptionPane.showMessageDialog(this, "O PDF foi salvo, mas não pôde ser aberto automaticamente.\n" + destination,
+                            "PDF salvo", JOptionPane.INFORMATION_MESSAGE);
+                }
+            }
+        } catch (Exception ex) {
+            String detail = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+            JOptionPane.showMessageDialog(this, "Não foi possível gerar o relatório PDF: " + detail,
+                    "Erro ao gerar relatório", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private List<FinancialReportPdf.Section> buildFinancialReportSections() {
+        List<FinancialReportPdf.Section> sections = new ArrayList<>();
+        List<Transaction> ordered = transactions.stream().sorted(Comparator.comparing(Transaction::getDate)).toList();
+        LocalDate first = ordered.isEmpty() ? null : ordered.get(0).getDate();
+        LocalDate last = ordered.isEmpty() ? null : ordered.get(ordered.size() - 1).getDate();
+        BigDecimal grossIncome = ordered.stream().filter(t -> t.getType() == Transaction.Type.INCOME)
+                .map(Transaction::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal expenses = ordered.stream().filter(t -> t.getType() == Transaction.Type.EXPENSE)
+                .map(Transaction::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal incomeContributions = investmentStore.movements().stream()
+                .filter(m -> m.type() == InvestmentStore.Type.APORTE && m.source() == InvestmentStore.Source.RECEITA)
+                .map(InvestmentStore.Movement::amount).reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal availableIncome = grossIncome.subtract(incomeContributions);
+        BigDecimal netResult = availableIncome.subtract(expenses);
+        long incomeCount = ordered.stream().filter(t -> t.getType() == Transaction.Type.INCOME).count();
+        long expenseCount = ordered.stream().filter(t -> t.getType() == Transaction.Type.EXPENSE).count();
+        List<String> summary = new ArrayList<>();
+        summary.add("Período dos lançamentos: " + (first == null ? "sem lançamentos registrados" : first.format(DATE_BR) + " a " + last.format(DATE_BR)));
+        summary.add("Lançamentos: " + ordered.size() + " no total (" + incomeCount + " receitas e " + expenseCount + " despesas).");
+        summary.add("Receitas registradas: " + money(grossIncome));
+        summary.add("Aportes descontados das receitas: " + money(incomeContributions));
+        summary.add("Receitas disponíveis após esses aportes: " + money(availableIncome));
+        summary.add("Despesas registradas: " + money(expenses));
+        summary.add("Resultado líquido do período: " + money(netResult));
+        sections.add(new FinancialReportPdf.Section("Resumo geral", summary));
+
+        Map<String, BigDecimal> allExpenseCategories = new LinkedHashMap<>();
+        ordered.stream().filter(t -> t.getType() == Transaction.Type.EXPENSE)
+                .forEach(t -> allExpenseCategories.merge(t.getCategory(), t.getAmount(), BigDecimal::add));
+        List<Map.Entry<String, BigDecimal>> sortedCategories = allExpenseCategories.entrySet().stream()
+                .sorted(Map.Entry.<String, BigDecimal>comparingByValue().reversed()
+                        .thenComparing(entry -> entry.getKey(), String.CASE_INSENSITIVE_ORDER)).toList();
+        List<String> categories = new ArrayList<>();
+        for (int i = 0; i < Math.min(15, sortedCategories.size()); i++) {
+            Map.Entry<String, BigDecimal> entry = sortedCategories.get(i);
+            categories.add(entry.getKey() + " — " + money(entry.getValue()) + " (" + percent(entry.getValue(), expenses) + " das despesas)");
+        }
+        if (sortedCategories.size() > 15) {
+            BigDecimal other = sortedCategories.stream().skip(15).map(Map.Entry::getValue).reduce(BigDecimal.ZERO, BigDecimal::add);
+            categories.add("Demais categorias — " + money(other));
+        }
+        if (categories.isEmpty()) categories.add("Nenhuma despesa registrada no perfil.");
+        sections.add(new FinancialReportPdf.Section("Despesas por categoria — todo o histórico", categories));
+
+        List<String> monthLines = new ArrayList<>();
+        YearMonth month = YearMonth.now().minusMonths(11);
+        for (int i = 0; i < 12; i++, month = month.plusMonths(1)) {
+            BigDecimal monthIncome = total(month, Transaction.Type.INCOME).subtract(investmentStore.incomeFundedContributions(month));
+            BigDecimal monthExpense = total(month, Transaction.Type.EXPENSE);
+            monthLines.add(monthName(month) + " | Receitas disponíveis " + money(monthIncome)
+                    + " | Despesas " + money(monthExpense) + " | Resultado " + money(monthIncome.subtract(monthExpense)));
+        }
+        sections.add(new FinancialReportPdf.Section("Fluxo mensal — últimos 12 meses", monthLines));
+
+        Map<String, BigDecimal> monthBudgets = budgetStore.forMonth(selectedMonth);
+        Map<String, BigDecimal> monthExpenses = expensesByCategory(selectedMonth);
+        java.util.Set<String> budgetCategories = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        budgetCategories.addAll(monthBudgets.keySet()); budgetCategories.addAll(monthExpenses.keySet());
+        List<String> budgetLines = new ArrayList<>();
+        if (budgetCategories.isEmpty()) budgetLines.add("Sem despesas ou limites registrados em " + monthName(selectedMonth) + ".");
+        else for (String category : budgetCategories) {
+            BigDecimal spent = monthExpenses.getOrDefault(category, BigDecimal.ZERO);
+            BigDecimal limit = monthBudgets.get(category);
+            budgetLines.add(limit == null ? category + " | Gasto " + money(spent) + " | Sem limite definido"
+                    : category + " | Gasto " + money(spent) + " | Limite " + money(limit) + " | Restante " + money(limit.subtract(spent)));
+        }
+        sections.add(new FinancialReportPdf.Section("Orçamentos por categoria — " + monthName(selectedMonth), budgetLines));
+
+        BigDecimal savingsGoal = savingsGoalStore.get(selectedMonth);
+        BigDecimal savedForGoal = total(selectedMonth, Transaction.Type.INCOME)
+                .subtract(total(selectedMonth, Transaction.Type.EXPENSE)).max(BigDecimal.ZERO);
+        List<String> goalLines = savingsGoal.signum() > 0
+                ? List.of("Meta do mês: " + money(savingsGoal), "Saldo líquido considerado: " + money(savedForGoal)
+                        + " (" + percent(savedForGoal, savingsGoal) + " da meta)")
+                : List.of("Nenhuma meta de economia definida para este mês.");
+        sections.add(new FinancialReportPdf.Section("Meta de economia — " + monthName(selectedMonth), goalLines));
+
+        List<String> investmentLines = new ArrayList<>();
+        for (InvestmentStore.Investment investment : investmentStore.investments()) {
+            BigDecimal contributed = investmentStore.total(InvestmentStore.Type.APORTE, investment.id());
+            BigDecimal withdrawn = investmentStore.total(InvestmentStore.Type.RESGATE, investment.id());
+            BigDecimal balance = investmentStore.balance(investment.id());
+            String line = investment.name() + " | Saldo " + money(balance) + " | Aportes " + money(contributed) + " | Resgates " + money(withdrawn);
+            if (investment.hasGoal()) line += " | Meta " + money(investment.goal()) + " (" + percent(balance, investment.goal()) + ")";
+            investmentLines.add(line);
+        }
+        if (investmentLines.isEmpty()) investmentLines.add("Nenhum investimento cadastrado neste perfil.");
+        sections.add(new FinancialReportPdf.Section("Investimentos", investmentLines));
+
+        sections.add(new FinancialReportPdf.Section("Sobre este relatório", List.of(
+                "Inclui apenas os dados do perfil ativo e é gerado localmente neste computador.",
+                "O resultado considera receitas disponíveis após aportes financiados por receitas, menos despesas registradas.",
+                "O saldo dos investimentos é calculado pelos aportes e resgates registrados; não representa cotação de mercado ou rentabilidade.")));
+        return sections;
     }
 
     private JPanel buildTransactionsPage() {
